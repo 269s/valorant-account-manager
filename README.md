@@ -88,7 +88,7 @@ To build it you also need:
 ## Build
 
 ```powershell
-git clone https://github.com/<your-username>/valorant-account-manager.git
+git clone https://github.com/269s/valorant-account-manager.git
 cd valorant-account-manager
 ```
 
