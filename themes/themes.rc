@@ -1,4 +1,5 @@
-// The themes built into the program. Add a line here for a new one.
+// The exe's icon, then the themes built into the program. Add a line here for a new one.
+1 ICON "../src/altr.ico"
 abyss TOML "abyss.toml"
 amber TOML "amber.toml"
 christmas TOML "christmas.toml"

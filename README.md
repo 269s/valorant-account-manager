@@ -1,8 +1,6 @@
 <div align="center">
 
-# altr
-
-**Switching made easy.**
+<img src="docs/images/banner.svg" alt="altr: switching made easy" width="900">
 
 A fast, animated Riot account switcher for Windows that lives in your terminal.
 
