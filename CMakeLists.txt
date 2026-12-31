@@ -19,6 +19,7 @@ target_link_libraries(core PUBLIC nlohmann_json::nlohmann_json tomlplusplus::tom
   windowscodecs winhttp bcrypt crypt32 advapi32 shell32 gdi32 user32 ole32 uuid)
 
 add_executable(altr src/main.cpp src/ui/ui.cpp themes/themes.rc)
+target_link_options(altr PRIVATE /PDBALTPATH:%_PDB%)
 target_link_libraries(altr PRIVATE core ftxui::screen ftxui::dom ftxui::component)
 # The finished program goes to dist\, apart from the build's working files.
 set_target_properties(altr PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/dist)
