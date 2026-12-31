@@ -43,6 +43,8 @@ std::pair<int, int> resizeConsole(int columns, int rows);
 // Shrinks the font to `height` pixels and fits more characters into the same window; 0 puts both back.
 // Does nothing where the terminal owns its font, as Windows Terminal does.
 void tinyView(int height);
+// Takes the scrollbars off the console window. Only while the app's own screen is up.
+void hideScrollbars();
 void openInBrowser(const std::string& url);  // https addresses only
 // The first line of the text on the clipboard, without surrounding spaces; empty when there is none.
 std::string clipboard();

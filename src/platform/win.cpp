@@ -378,6 +378,11 @@ int titlePadding(int window, int text, int hundredSpaces, int before, int button
   return (gap * 100 + hundredSpaces / 2) / hundredSpaces;
 }
 
+void hideScrollbars() {
+  const HWND window = GetConsoleWindow();
+  // The console puts them back after a resize, and keeps the shell's ones over our screen, so this runs every frame.
+  if (window && (GetWindowLongW(window, GWL_STYLE) & (WS_HSCROLL | WS_VSCROLL))) ShowScrollBar(window, SB_BOTH, FALSE);
+}
 std::pair<int, int> resizeConsole(int columns, int rows) {
   const HWND window = GetConsoleWindow();
   const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);

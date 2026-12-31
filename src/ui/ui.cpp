@@ -695,6 +695,7 @@ class App {
     // The gun's big view wants far more characters; every way out of it puts the font back.
     const bool big = !booting && state.modal == Modal::None && state.page == Page::Wishlist && state.artBig;
     win::tinyView(!big ? 0 : state.artPixels ? 5 : 7);
+    win::hideScrollbars();
     if (booting) {
       const double t = seconds(began);
       if (state.motion == 0) return finishBoot();
