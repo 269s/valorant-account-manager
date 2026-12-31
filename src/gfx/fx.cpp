@@ -197,6 +197,7 @@ void Startup::words(double t, const std::vector<Step>& steps) {
     else
       c->put(from + (int)n, y, TAGLINE[n], mix(WHITE, look.text, (age - lock) / 0.4));
   }
+  if (preview) return;
   constexpr int width = 48;
   from = (w - width) / 2;
   const size_t first = steps.size() > 4 ? steps.size() - 4 : 0;

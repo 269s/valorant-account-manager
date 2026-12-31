@@ -17,7 +17,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
-      <AdditionalDependencies>winhttp.lib;bcrypt.lib;crypt32.lib;advapi32.lib;gdi32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowscodecs.lib;winhttp.lib;bcrypt.lib;crypt32.lib;advapi32.lib;gdi32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -29,6 +29,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)src\gfx\fx.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)src\gfx\scenes.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)src\gfx\logo.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)src\gfx\spin.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)src\ui\view.cpp" />
     <ResourceCompile Include="$(MSBuildThisFileDirectory)themes\themes.rc" />
   </ItemGroup>

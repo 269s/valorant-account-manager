@@ -121,4 +121,5 @@ std::string masterKey(const std::filesystem::path& dataDir, bool create) {
   win::writeAtomic(file, state.dump());
   return key;
 }
+std::string forUser(const std::string& data, bool protect) { return dpapi(data, protect); }
 }  // namespace crypto

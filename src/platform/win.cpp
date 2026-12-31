@@ -2,12 +2,14 @@
 #include "brand.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <windows.h>
 #include <tlhelp32.h>
 #include <winhttp.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
 
 #include <fstream>
 #include <memory>
@@ -220,6 +222,92 @@ void setInputMode(unsigned long mode) { SetConsoleMode(GetStdHandle(STD_INPUT_HA
 
 void disableSelection() { setInputMode((inputMode() & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_MOUSE_INPUT); }
 
+std::string clipboard() {
+  std::string out;
+  if (!OpenClipboard(nullptr)) return out;
+  if (HANDLE data = GetClipboardData(CF_UNICODETEXT))
+    if (const auto* text = static_cast<const wchar_t*>(GlobalLock(data))) {
+      std::wstring_view line(text);
+      line = line.substr(0, line.find_first_of(L"\r\n"));
+      while (!line.empty() && line.front() <= L' ') line.remove_prefix(1);
+      while (!line.empty() && line.back() <= L' ') line.remove_suffix(1);
+      out = narrow(line);
+      GlobalUnlock(data);
+    }
+  CloseClipboard();
+  return out;
+}
+
+Pixels decodeImage(const std::string& bytes) {
+  Pixels out;
+  const HRESULT started = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  {
+    IWICImagingFactory* factory = nullptr;
+    IWICStream* stream = nullptr;
+    IWICBitmapDecoder* decoder = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICFormatConverter* converter = nullptr;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+        SUCCEEDED(factory->CreateStream(&stream)) &&
+        SUCCEEDED(stream->InitializeFromMemory((BYTE*)bytes.data(), (DWORD)bytes.size())) &&
+        SUCCEEDED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+        SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
+        SUCCEEDED(converter->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0,
+                                        WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(converter->GetSize(&w, &h)) && w && h && w <= 4096 && h <= 4096) {
+      out.rgba.resize((size_t)w * h * 4);
+      if (SUCCEEDED(converter->CopyPixels(nullptr, w * 4, (UINT)out.rgba.size(), out.rgba.data())))
+        out.w = (int)w, out.h = (int)h;
+      else
+        out.rgba.clear();
+    }
+    if (converter) converter->Release();
+    if (frame) frame->Release();
+    if (decoder) decoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+  }
+  if (SUCCEEDED(started)) CoUninitialize();
+  return out;
+}
+
+void tinyView(int height) {
+  static int current = 0;
+  static CONSOLE_FONT_INFOEX font{};  // as it was before the first shrink
+  static RECT frame{};
+  static int tries = 0;
+  const HWND window = GetConsoleWindow();
+  // The console shrinks its window with the font, sometimes after we have answered, so the old size is given back
+  // until it sticks. Keeping the size is what makes it fit more characters in.
+  auto keepSize = [&] {
+    RECT now{};
+    if (!font.cbSize || !GetWindowRect(window, &now)) return;
+    const int width = frame.right - frame.left, high = frame.bottom - frame.top;
+    if (std::abs((now.right - now.left) - width) < 24 && std::abs((now.bottom - now.top) - high) < 24) return;
+    SetWindowPos(window, nullptr, 0, 0, width, high, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  };
+  if (height == current) {
+    if (tries > 0) --tries, keepSize();
+    return;
+  }
+  const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (!current) {
+    font = {};
+    font.cbSize = sizeof(font);
+    if (!window || !IsWindowVisible(window) || !GetCurrentConsoleFontEx(out, FALSE, &font) ||
+        !GetWindowRect(window, &frame))
+      font = {};
+  }
+  current = height;
+  if (!font.cbSize) return;
+  CONSOLE_FONT_INFOEX wanted = font;
+  if (height) wanted.dwFontSize = {0, (SHORT)std::min<int>(height, font.dwFontSize.Y)};
+  if (!SetCurrentConsoleFontEx(out, FALSE, &wanted)) return;
+  tries = 30;
+  keepSize();
+}
+
 void openInBrowser(const std::string& url) {
   if (url.starts_with("https://")) ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -340,5 +428,38 @@ std::string centredTitle(const std::string& text) {
   const int pad = titlePadding(rect.right - rect.left, restWidth, spaces, MulDiv(8 + 31, dpi, 96) + markWidth,
                                MulDiv(8 + 138, dpi, 96));
   return mark + std::string(pad, ' ') + rest;
+}
+namespace {
+HWND noticeWindow = nullptr;
+
+NOTIFYICONDATAW noticeIcon() {
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
+  data.hWnd = noticeWindow;
+  data.uID = 1;
+  return data;
+}
+}  // namespace
+
+void notify(const std::string& title, const std::string& text) {
+  // The console window belongs to another process, so the icon needs a window of our own.
+  if (!noticeWindow)
+    noticeWindow = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+  NOTIFYICONDATAW data = noticeIcon();
+  data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+  data.hIcon = LoadIconW(nullptr, IDI_INFORMATION);
+  data.dwInfoFlags = NIIF_INFO;
+  wcsncpy_s(data.szTip, wide(BRAND_NAME).c_str(), _TRUNCATE);
+  wcsncpy_s(data.szInfoTitle, wide(title).c_str(), _TRUNCATE);
+  wcsncpy_s(data.szInfo, wide(text).c_str(), _TRUNCATE);
+  if (!Shell_NotifyIconW(NIM_MODIFY, &data)) Shell_NotifyIconW(NIM_ADD, &data);
+}
+
+void clearNotification() {
+  if (!noticeWindow) return;
+  NOTIFYICONDATAW data = noticeIcon();
+  Shell_NotifyIconW(NIM_DELETE, &data);
+  DestroyWindow(noticeWindow);
+  noticeWindow = nullptr;
 }
 }  // namespace win

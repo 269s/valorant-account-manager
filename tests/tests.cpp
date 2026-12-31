@@ -176,15 +176,35 @@ static void clickTests() {
   state.page = view::Page::Stores;
   draw();
   CHECK(has("", "SMURF") && has("esc", ""));
+  state.modal = view::Modal::Webhook;
+  draw();
+  CHECK(has("paste", "") && has("enter", "") && has("esc", ""));
   state.modal = view::Modal::Confirm;
   draw();
   CHECK(has("enter", "") && has("esc", "") && !has("", "SMURF") && !has("q", ""));
-  state.modal = view::Modal::Theme;
+  state.modal = view::Modal::None, state.page = view::Page::Themes;
   draw();
   CHECK(has("#0", "") && has("#1", "") && has("enter", "") && has("esc", ""));
-  state.modal = view::Modal::Settings;
+  state.page = view::Page::Settings;
   draw();
-  for (int row = 0; row < 7; ++row) CHECK(has("#" + std::to_string(row), ""));
+  for (int row = 0; row < 9; ++row) CHECK(has("#" + std::to_string(row), ""));
+  // The picked value has arrows, choices can be clicked, and alerts that are on can be tested or turned off.
+  state.cursor = 1;
+  draw();
+  CHECK(has("<", "") && has(">", "") && has("=0", "") && has("=2", ""));
+  state.cursor = 8, state.webhook = true;
+  draw();
+  CHECK(has("test", "") && has("off", "") && has("enter", ""));
+  // Every settings row has a preview that draws.
+  for (state.cursor = 0; state.cursor < 9; ++state.cursor) draw();
+  state.page = view::Page::Wishlist, state.cursor = 0;
+  draw();
+  CHECK(has("#0", "") && has("-0", "") && has("del", "") && has("esc", ""));
+  // The big view is the gun alone: no sidebar, and a click leads back.
+  state.artBig = true;
+  draw();
+  CHECK(has("big", "") && !has("nav:home", "") && !has("#0", ""));
+  state.artBig = false;
 }
 
 static void sweepTests() {
@@ -301,6 +321,156 @@ static void streamerTests() {
   CHECK(view::windowTitle(state, 0.0, false).find("Max") == std::string::npos);
 }
 
+static void missionTests() {
+  const long long now = riot::isoMs("2026-05-01T00:00:00Z");
+  const auto seasons = nlohmann::json::parse(R"([{"uuid":"ACT","parentUuid":"EP","type":"EAresSeasonType::Act",
+      "startTime":"2026-04-01T00:00:00Z","endTime":"2026-06-01T00:00:00Z"}])");
+  const auto contracts = nlohmann::json::parse(R"([{"uuid":"PASS","content":{"relationType":"Season",
+      "relationUuid":"act","chapters":[{"isEpilogue":false,"levels":[{"xp":0},{"xp":2000},{"xp":2750}]},
+      {"isEpilogue":true,"levels":[{"xp":36500}]}]}}])");
+  const auto missions = nlohmann::json::parse(R"([{"uuid":"m1","title":"Deal Damage","xpGrant":10080,
+      "objectives":[{"objectiveUuid":"o1","value":18000}]},{"uuid":"t","type":"EAresMissionType::BTE"}])");
+  const auto reply = nlohmann::json::parse(R"({"Contracts":[{"ContractDefinitionID":"pass",
+      "ProgressionLevelReached":2,"ProgressionTowardsNextLevel":500}],
+      "Missions":[{"ID":"M1","Objectives":{"O1":9000},"Complete":false},{"ID":"t","Objectives":{}}],
+      "MissionMetadata":{"WeeklyRefillTime":"2026-05-05T00:00:00Z"}})");
+  const auto p = riot::parseProgress(reply, missions, contracts, seasons, now);
+  CHECK(p.known && p.level == 2 && p.levels == 3 && p.xp == 500 && p.xpNeeded == 2750);
+  CHECK(p.missions.size() == 1 && p.missions[0].title == "Deal Damage");
+  CHECK(p.missions.size() == 1 && p.missions[0].done == 9000 && p.missions[0].goal == 18000 && !p.missions[0].complete);
+  CHECK(p.refill == riot::isoMs("2026-05-05T00:00:00Z"));
+  CHECK(!riot::parseProgress(nlohmann::json::object(), missions, contracts, seasons, now).known);
+
+  riot::Shop shop;
+  shop.progress = p;
+  const riot::Shop again = nlohmann::json(shop).get<riot::Shop>();  // it is kept with the saved store
+  CHECK(again.progress.known && again.progress.missions.size() == 1);
+
+  view::State state = view::demo();
+  state.tab = 3;
+  fx::Canvas canvas;
+  view::draw(canvas, 125, 30, state, fx::Theme{});
+  std::u32string screen;
+  for (const auto& cell : canvas.cells) screen += cell.glyph;
+  CHECK(screen.find(U"BATTLE PASS") != std::u32string::npos && screen.find(U"Deal Damage") != std::u32string::npos);
+}
+
+static void alertTests() {
+  view::State state = view::demo();
+  actions::Account account = state.accounts[0];
+  const long long now = riot::nowMs();
+  std::set<std::string> seen;
+  const auto first = view::wishHits(account, {"reaver"}, now, seen);
+  CHECK(first.size() == 2);  // the daily store and the bundle
+  CHECK(!first.empty() && first[0] == "TenZ: Reaver Sheriff (daily store)");
+  CHECK(view::wishHits(account, {"reaver"}, now, seen).empty());                // said once
+  CHECK(view::wishHits(state.accounts[1], {"reaver"}, now, seen).size() == 1);  // the bundle is not repeated
+  account.fetchedAt = 1;
+  seen.clear();
+  CHECK(view::wishHits(account, {"reaver"}, now, seen).empty());  // a saved copy is not news
+
+  CHECK(view::isWebhook("https://discord.com/api/webhooks/1/abc"));
+  CHECK(!view::isWebhook("http://discord.com/api/webhooks/1/abc"));
+  CHECK(!view::isWebhook("https://discord.com.example.net/api/webhooks/1/abc"));
+  CHECK(!view::isWebhook("https://discord.com/api/webhooks/1/a b"));
+  CHECK(crypto::forUser(crypto::forUser("secret", true), false) == "secret");
+}
+
+static std::u32string screenOf(const view::State& state) {
+  fx::Canvas canvas;
+  view::draw(canvas, 125, 30, state, fx::Theme{});
+  std::u32string out;
+  for (const auto& cell : canvas.cells) out += cell.glyph;
+  return out;
+}
+
+static void spinTests() {
+  // A wide bar, 120 x 30 inside a clear margin.
+  std::vector<unsigned char> rgba(160 * 50 * 4, 0);
+  for (int y = 10; y < 40; ++y)
+    for (int x = 20; x < 140; ++x) {
+      unsigned char* p = &rgba[(y * 160 + x) * 4];
+      p[0] = 200, p[1] = 40, p[2] = 40, p[3] = 255;
+    }
+  const auto bar = fx::picture(160, 50, rgba);
+  CHECK(bar.w == 120 && bar.h == 30 && bar.depth.size() == 120u * 30u);
+  bool pixels = false;
+  auto across = [&](double angle) {
+    fx::Canvas c;
+    c.reset(60, 20, {});
+    fx::spin(c, {10, 4, 40, 10}, bar, angle, pixels);
+    int left = 60, right = -1;
+    for (int y = 0; y < 20; ++y)
+      for (int x = 0; x < 60; ++x)
+        if (c.at(x, y).glyph != U' ') {
+          CHECK(x >= 10 && x < 50 && y >= 4 && y < 14);
+          left = std::min(left, x), right = std::max(right, x);
+        }
+    return right - left + 1;
+  };
+  CHECK(across(0) > 34 && across(1.5708) < 12 && across(1.5708) > 0);  // side on it is wide, end on it is thin
+  pixels = true;
+  CHECK(across(0) > 34 && across(1.5708) < 12);
+  // An area that hangs off the screen draws only what is on it.
+  fx::Canvas small;
+  small.reset(20, 6, {});
+  fx::spin(small, {-10, -3, 60, 20}, bar, 0.3);
+  CHECK(fx::picture(4, 4, std::vector<unsigned char>(64, 0)).w == 0);  // nothing to see
+
+  const auto list = riot::parseShowroom(nlohmann::json::parse(R"x([{"skins":[{"displayName":"Reaver Vandal","chromas":[
+      {"displayName":"Reaver Vandal","fullRender":"a"},
+      {"displayName":"Reaver Vandal Level 4\r\n(Variant 1 Red)","fullRender":"b"
+}]
+},
+      {"displayName":"No Picture","chromas":[{"displayName":"x"}]}]
+}])x"));
+  ;
+  CHECK(list.size() == 1 && list[0].chromas.size() == 2 && list[0].chromas[1].name == "Variant 1 Red");
+  view::State state = view::demo();
+  state.skins = std::make_shared<const std::vector<riot::Showpiece>>(list);
+  state.input = "vandal reav", state.cursor = 0;
+  CHECK(view::wishChoice(state) == "vandal reav" && view::wishRender(state) == "a");
+  state.cursor = 1, state.chroma = 1;
+  CHECK(view::wishChoice(state) == "Reaver Vandal" && view::wishRender(state) == "b");
+}
+
+static void storesTests() {
+  view::State state = view::demo();
+  state.page = view::Page::Stores;
+  CHECK(view::wantedArt(state).empty());  // nothing until the skin list is in
+  state.skins = std::make_shared<const std::vector<riot::Showpiece>>(
+      std::vector<riot::Showpiece>{{"Prime Vandal", {{"Default", "url"}}}});
+  CHECK(view::wantedArt(state).size() == 3);  // one per account that sells it
+  auto screen = screenOf(state);
+  CHECK(screen.find(U"ALL STORES") != std::u32string::npos && screen.find(U"SMURF") != std::u32string::npos);
+  state.accounts.resize(1);
+  screen = screenOf(state);
+  CHECK(screen.find(U"VP for all four") != std::u32string::npos);
+  CHECK(screen.find(U"Araxys Operator") != std::u32string::npos && screen.find(U"ALL STORES") == std::u32string::npos);
+}
+
+static void sidebarTests() {
+  view::State state = view::demo();
+  state.page = view::Page::Home;
+  CHECK(screenOf(state).find(U"Welcome back, TenZ") != std::u32string::npos);
+  state.streamer = true;
+  CHECK(screenOf(state).find(U"TenZ") == std::u32string::npos);
+
+  fx::Canvas canvas;
+  std::vector<view::Zone> zones;
+  for (const auto page : {view::Page::Home, view::Page::Main, view::Page::Stores, view::Page::Night, view::Page::Themes,
+                          view::Page::Settings, view::Page::Wishlist}) {
+    state.page = page;
+    view::draw(canvas, 125, 30, state, fx::Theme{}, &zones);
+    for (const auto* key : {"nav:home", "nav:accounts", "nav:stores", "nav:night", "nav:bundles", "nav:wishlist",
+                            "nav:themes", "nav:settings"}) {
+      bool clickable = false;
+      for (const auto& z : zones)
+        if (z.key == key) clickable = view::hit(zones, z.x + 1, z.y + 1)->key == key;
+      CHECK(clickable);
+    }
+  }
+}
 static void titleTests() {
   CHECK(win::titlePadding(1000, 200, 400, 30, 140) == 79);   // 315px either side
   CHECK(win::titlePadding(1038, 261, 267, 46, 146) == 109);  // a space of 2.67px is not rounded to 3
@@ -387,10 +557,12 @@ static void drawingTests() {
       }
   }
   view::State state = view::demo();
-  for (auto modal : {view::Modal::None, view::Modal::Add, view::Modal::Help, view::Modal::Confirm, view::Modal::Wish,
-                     view::Modal::Theme, view::Modal::Settings})
-    for (auto page : {view::Page::Main, view::Page::Night, view::Page::Bundle, view::Page::Stores})
-      for (auto [w, h] : {std::pair{0, 0}, {1, 1}, {40, 12}, {200, 60}}) {
+  for (auto modal : {view::Modal::None, view::Modal::Add, view::Modal::Help, view::Modal::Confirm})
+    for (auto page : {view::Page::Main, view::Page::Night, view::Page::Bundle, view::Page::Stores, view::Page::Themes,
+                      view::Page::Settings, view::Page::Wishlist})
+      for (auto [w, h] : {std::pair{0, 0}, {1, 1}, {40, 12}, {60, 14}, {100, 20}, {200, 60}}) {
+        for (state.cursor = 0; state.cursor < 9; ++state.cursor) view::draw(canvas, w, h, state, themes[0]);
+        state.cursor = 0;
         state.modal = modal, state.page = page;
         for (double age : {0.0, 0.1, 10.0}) {
           state.age = state.modalAge = state.toastAge = age;
@@ -416,8 +588,8 @@ static void glyphTests() {
     view::State state = view::demo();
     for (int frame = 0; frame < 40; ++frame) {
       state.clock = frame / 12.0, state.status = frame % 2 ? "Working" : "";
-      state.tab = frame % 3, state.page = static_cast<view::Page>(frame / 3 % 4);
-      state.modal = static_cast<view::Modal>(frame % 11);
+      state.tab = frame % 3, state.page = static_cast<view::Page>(frame % 8);
+      state.modal = static_cast<view::Modal>(frame / 8 % 9);
       view::draw(canvas, 120, 40, state, theme);
       collect();
     }
@@ -446,6 +618,11 @@ int main() {
     statsLinkTests();
     titleTests();
     streamerTests();
+    missionTests();
+    alertTests();
+    sidebarTests();
+    spinTests();
+    storesTests();
     centredLogoTests();
     brandTests();
     featureTests();

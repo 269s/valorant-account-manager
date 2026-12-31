@@ -40,7 +40,18 @@ void disableSelection();
 // Resizes our own console window, in characters. Returns the old size, or {0, 0} if nothing was changed
 // (maximised, or a terminal such as Windows Terminal that owns its size).
 std::pair<int, int> resizeConsole(int columns, int rows);
+// Shrinks the font to `height` pixels and fits more characters into the same window; 0 puts both back.
+// Does nothing where the terminal owns its font, as Windows Terminal does.
+void tinyView(int height);
 void openInBrowser(const std::string& url);  // https addresses only
+// The first line of the text on the clipboard, without surrounding spaces; empty when there is none.
+std::string clipboard();
+// A PNG (or other picture Windows can read) as rows of red, green, blue, alpha bytes; empty when it is not one.
+struct Pixels {
+  int w = 0, h = 0;
+  std::vector<unsigned char> rgba;
+};
+Pixels decodeImage(const std::string& bytes);
 // One argument, quoted so the program receiving it reads exactly this text.
 std::wstring quoteArg(const std::wstring& value);
 // Writes "<name>.lnk" on the desktop, replacing one of the same name. Returns its path.
@@ -53,4 +64,7 @@ void setTitle(std::string_view text);
 int titlePadding(int window, int text, int hundredSpaces, int before, int buttons);
 // Unchanged when there is no title bar of our own to measure, as inside Windows Terminal.
 std::string centredTitle(const std::string& text);
+// A Windows notification, shown through a tray icon that stays until clearNotification().
+void notify(const std::string& title, const std::string& text);
+void clearNotification();
 }  // namespace win

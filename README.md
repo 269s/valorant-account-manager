@@ -1,29 +1,22 @@
+<div align="center">
+
 # altr
 
-**Switching made easy.** A fast, animated Riot account switcher for Windows that runs in the terminal.
+**Switching made easy.**
+
+A fast, animated Riot account switcher for Windows that lives in your terminal.
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
+![Language](https://img.shields.io/badge/C%2B%2B-20-00599c)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+<img src="docs/images/home.png" alt="The altr home page: a greeting, today's summary and the daily store" width="900">
+
+</div>
 
 Keep several Riot accounts in one place, switch between them, launch Valorant or League of Legends, and see each
 account's store, locker, rank and penalties without opening the game. It is written in C++ and builds to a single
 `altr.exe` with everything inside: no installer, no runtime, no DLLs.
-
-```
- ▼▲ ALTR   ● Riot session active        token ━━━━━━━━━━━━━━━━╸─────── 42:00            store resets 01:47:35
-╭─ ACCOUNTS ───────── by recent ─╮╭─ PROFILE ────────────────────────────────────────────────────────────────╮
-│▌ ♥ TenZ                      ● ││ TenZ  TenZ#DEMO                                                          │
-│▌ Radiant  LV 512               ││ Radiant 62 RR  ·  Level 512                                              │
-│  ♥ SMURF             PENALTY ○ ││                                                                          │
-│  Gold 1  LV 58                 ││  1 STORE   2 LOCKER   3 STATS                                            │
-│  ♥ ALT               EXPIRED ○ ││                                                                          │
-│  Silver 3  LV 31               ││ ╭─────────────────────────────────╮ ╭─ ♥ WISHLIST ────────────────────╮  │
-│                                ││ │ Prime Vandal                    │ │ Reaver Sheriff                  │  │
-│                                ││ │ 1775 VP               ♦ Premium │ │ 1775 VP               ♦ Premium │  │
-│                                ││ ╰─────────────────────────────────╯ ╰─────────────────────────────────╯  │
-╰────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯
- ACCOUNT   S  switch    P  play    R  refresh    A  add    E  rename    X  delete
- VIEW      L  all stores    W  wishlist    V  theme    T  settings    ?  all keys    Q  quit
-```
-
-*(The built-in demo, `altr --demo`, uses made-up data.)*
 
 > **Unofficial.** altr is not endorsed by or affiliated with Riot Games. It relies on undocumented Riot endpoints that
 > can change or stop working at any time, and using third-party tools may be against Riot's Terms of Service. Use it
@@ -31,6 +24,7 @@ account's store, locker, rank and penalties without opening the game. It is writ
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Build](#build)
@@ -44,6 +38,37 @@ account's store, locker, rank and penalties without opening the game. It is writ
 - [Credits](#credits)
 - [License](#license)
 
+## Screenshots
+
+All taken from the built-in demo (`altr --demo`), which uses made-up accounts.
+
+### Spinning skin preview
+
+Any skin, in any colour variant, turning on the Wishlist page. Click the gun for the big view, and press `Tab` to
+switch between ASCII and pixels.
+
+<img src="docs/images/gun.png" alt="The Reaver Vandal in the big pixel view" width="900">
+
+<img src="docs/images/wishlist.png" alt="The Wishlist page with a skin search and an ASCII preview" width="900">
+
+### Accounts
+
+<img src="docs/images/accounts.png" alt="The account list beside one account's daily store" width="900">
+
+### All stores
+
+<img src="docs/images/stores.png" alt="Three accounts' daily stores side by side" width="900">
+
+### Themes and settings
+
+<img src="docs/images/themes.png" alt="The Themes page previewing the Sakura theme" width="900">
+
+<img src="docs/images/settings.png" alt="The Settings page with a live preview" width="900">
+
+### Intro
+
+<img src="docs/images/intro.png" alt="The animated intro with the ALTR logo" width="900">
+
 ## Features
 
 **Accounts**
@@ -54,9 +79,15 @@ account's store, locker, rank and penalties without opening the game. It is writ
 
 **Store**
 - Daily offers, Night Market and featured bundles.
-- Every account's store on one screen.
-- A wishlist: matching skins are marked wherever they appear.
+- Every account's store on one page, with pictures of the skins. With one account it becomes a showcase.
 - The last store seen is kept per account and shown with its age after the session expires.
+
+**Wishlist and skin preview**
+- Search any skin and watch it spin, in ASCII or pixels, in each of its colour variants.
+- A big view that shrinks the console font to draw the skin in far more detail.
+- Wishlisted skins are marked wherever they appear, and you are told where one is on sale or already owned.
+- A Windows notification when a wishlisted skin is on offer, and optionally a Discord message. Alerts work only while
+  altr is open, for accounts with a live session.
 
 **Profile**
 - Rank, RR, level and wallet (VP, Radianite, Kingdom Credits).
@@ -64,12 +95,14 @@ account's store, locker, rank and penalties without opening the game. It is writ
 - Stats for competitive, unrated, swiftplay or all queues: win rate, K/D, ACS, ADR, headshots, agents, maps and
   recent matches.
 - A rank rating graph over your recent ranked games.
+- Battle pass level and missions.
 - Queue timeouts, restrictions and warnings, with the time or games left.
 - Opens the account's tracker.gg page in your browser.
 
 **Interface**
-- 13 themes, each with its own animated intro.
-- Keyboard and mouse.
+- A home page with today's store, battle pass, missions, wishlist, penalties and rank.
+- A sidebar of clickable page buttons; everything also works from the keyboard.
+- 13 themes, each with its own animated intro, previewed before you pick one.
 - Streamer mode, which hides Riot IDs.
 
 Store, stats and penalty features are for Valorant. League of Legends support covers launching the game.
@@ -140,7 +173,7 @@ Press **?** in the app for this list. Most items on screen can also be clicked, 
 | Key | Action |
 |---|---|
 | `Up` `Down` | Choose an account |
-| `1` `2` `3` | Store, Locker, Stats |
+| `1` `2` `3` `4` | Store, Locker, Stats, Missions |
 | `PgUp` `PgDn` | Scroll |
 | `S` | Switch to the account |
 | `P` | Switch if needed, then play |
@@ -155,13 +188,31 @@ Press **?** in the app for this list. Most items on screen can also be clicked, 
 | `M` | Night Market |
 | `B`, `[` `]` | Bundles |
 | `L` | All stores |
-| `W` | Wishlist |
-| `V` | Theme menu with live preview |
-| `T` | Settings |
+| `W` | Wishlist page |
+| `V` | Themes page: each theme's intro plays in a preview |
+| `T` | Settings page, with a preview of each setting |
 | `Z` | Animation: full, subtle or off |
 | `I` | Replay the intro |
 | `H` | Streamer mode |
+| `N` | Home page |
 | `Q` | Quit |
+
+On the **Wishlist** page, letters go into the search box:
+
+| Key | Action |
+|---|---|
+| `Up` `Down` | Choose a skin |
+| `Enter` | Add or remove it; with an empty box, open the big view |
+| `Left` `Right` | Change the colour variant |
+| `Tab` | Switch between ASCII and pixels |
+| `Space` | Pause or spin, in the big view |
+| `Del` | Remove the selected wishlist entry |
+| `Esc` | Back |
+
+### Discord alerts
+
+In Discord, create a webhook for a channel and copy its URL. In altr, open **Settings**, choose **Discord alerts**, and
+paste it with `Ctrl+V` or a right-click. **Send test** checks that it works.
 
 ## Command line
 
@@ -183,8 +234,10 @@ Press **?** in the app for this list. Most items on screen can also be clicked, 
   they open only for your Windows user. Treat them like passwords all the same: never share these files.
 - **Backups.** The live Riot Client session is backed up before each switch, keeping the last five.
 - **Network.** altr talks to Riot's servers, the local Riot Client and [valorant-api.com](https://valorant-api.com)
-  (names of skins, maps and agents). There is no telemetry and no server of its own. Certificate checks are turned off
+  (names and pictures of skins, maps and agents). There is no telemetry and no server of its own. Certificate checks are turned off
   only for the local client at `127.0.0.1`.
+- **Discord alerts** are off until you add a webhook. They send your account labels and skin names, never Riot IDs.
+  The webhook address is stored encrypted.
 - **Streamer mode** covers Riot IDs on screen and in the window title. It does not cover labels you typed yourself,
   so avoid using real usernames as labels.
 
@@ -227,7 +280,9 @@ The large intro logo is drawn from the name. Changing `BRAND_ID` starts settings
 | "Close the original Vantage first" | Quit Vantage from its tray icon |
 | Riot Client not found | Start the Riot Client once, so Windows records where it lives |
 | A game needs an update | Press **Update** in the Riot Client, then **P** again |
-| The window does not resize or the title is not centred | These work in the classic console, not Windows Terminal |
+| "It is already open in another window" | Close the other altr window (**Q**, then **Enter**) |
+| The window does not resize, the title is not centred, or the big view does not shrink the font | These work in the classic console, not Windows Terminal |
+| The text stays small after the big view | Hold **Ctrl** and scroll the mouse wheel |
 
 ## Project layout
 

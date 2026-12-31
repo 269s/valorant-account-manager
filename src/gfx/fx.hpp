@@ -75,6 +75,7 @@ class Startup {
  public:
   explicit Startup(Theme theme) : look(std::move(theme)) {}
   void draw(Canvas& canvas, int width, int height, double t, const std::vector<Step>& steps);
+  bool preview = false;  // in a small window: no loading bar or skip hint
 
  private:
   struct Piece {

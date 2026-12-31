@@ -113,6 +113,46 @@ std::map<std::string, Tier> tiers() {
   return out;
 }
 
+}  // namespace
+
+std::vector<Showpiece> parseShowroom(const json& weapons) {
+  std::vector<Showpiece> out;
+  for (const auto& weapon : weapons)
+    for (const auto& skin : at(weapon, "skins")) {
+      Showpiece piece{str(skin, "displayName"), {}};
+      for (const auto& chroma : at(skin, "chromas")) {
+        const std::string render = str(chroma, "fullRender"), full = str(chroma, "displayName");
+        if (render.empty()) continue;
+        const size_t open = full.find('('), close = full.find(')', open);
+        piece.chromas.push_back({open == std::string::npos || close == std::string::npos
+                                     ? "Default"
+                                     : full.substr(open + 1, close - open - 1),
+                                 render});
+      }
+      if (!piece.name.empty() && !piece.chromas.empty()) out.push_back(std::move(piece));
+    }
+  std::sort(out.begin(), out.end(), [](const Showpiece& a, const Showpiece& b) { return a.name < b.name; });
+  return out;
+}
+
+std::vector<Showpiece> showroom() { return parseShowroom(content("weapons")); }
+
+std::string pictureBytes(const std::string& url) {
+  if (!url.starts_with("https://media.valorant-api.com/")) throw std::runtime_error("Not a skin picture address.");
+  const fs::path file =
+      win::env(L"LOCALAPPDATA") / BRAND_ID / "cache" / (crypto::sha256hex(url).substr(0, 32) + ".png");
+  if (auto kept = win::tryRead(file)) return *kept;
+  const auto reply = win::http("GET", url);
+  if (reply.status != 200 || reply.body.size() > 8 * 1024 * 1024) throw std::runtime_error("Picture not available.");
+  try {
+    win::write(file, reply.body);
+  } catch (const std::exception&) {
+  }
+  return reply.body;
+}
+
+namespace {
+
 struct SkinInfo {
   std::string id, name, weapon, category, tier;
   int levelIndex = 0, levels = 1;
@@ -401,6 +441,62 @@ std::vector<RankUpdate> parseRankUpdates(const json& reply) {
   return out;
 }
 
+Progress parseProgress(const json& reply, const json& missions, const json& contracts, const json& seasons,
+                       long long now) {
+  Progress out;
+  if (!at(reply, "Missions").is_array() && !at(reply, "Contracts").is_array()) return out;
+  out.known = true;
+  auto id = [](const json& object, const char* key) { return win::lower(str(object, key)); };
+  auto find = [&](const json& list, const std::string& wanted) -> const json& {
+    static const json none;
+    for (const auto& entry : list)
+      if (id(entry, "uuid") == wanted) return entry;
+    return none;
+  };
+
+  std::set<std::string> current;  // this act, and the episode it belongs to
+  for (const auto& season : seasons)
+    if (str(season, "type") == "EAresSeasonType::Act" && isoMs(str(season, "startTime")) <= now &&
+        now < isoMs(str(season, "endTime")))
+      current.insert(id(season, "uuid")), current.insert(id(season, "parentUuid"));
+  current.erase("");
+
+  for (const auto& contract : contracts) {
+    const json& content = at(contract, "content");
+    if (str(content, "relationType") != "Season" || !current.count(id(content, "relationUuid"))) continue;
+    std::vector<int> costs;  // the XP for each level, in order
+    for (const auto& chapter : at(content, "chapters")) {
+      for (const auto& level : at(chapter, "levels")) costs.push_back(num(at(level, "xp")));
+      if (!flag(at(chapter, "isEpilogue"))) out.levels = (int)costs.size();
+    }
+    for (const auto& mine : at(reply, "Contracts")) {
+      if (id(mine, "ContractDefinitionID") != id(contract, "uuid")) continue;
+      out.level = num(at(mine, "ProgressionLevelReached"));
+      out.xp = num(at(mine, "ProgressionTowardsNextLevel"));
+      if (out.level >= 0 && out.level < (int)costs.size()) out.xpNeeded = costs[out.level];
+    }
+  }
+
+  for (const auto& mine : at(reply, "Missions")) {
+    const json& known = find(missions, id(mine, "ID"));
+    if (str(known, "type") == "EAresMissionType::BTE") continue;  // the new player tutorial
+    Mission mission;
+    mission.title = str(known, "title").empty() ? "Mission" : str(known, "title");
+    mission.xp = num(at(known, "xpGrant"));
+    if (at(mine, "Objectives").is_object())
+      for (const auto& objective : at(mine, "Objectives").items()) {
+        mission.done += num(objective.value());
+        for (const auto& goal : at(known, "objectives"))
+          if (id(goal, "objectiveUuid") == win::lower(objective.key())) mission.goal += num(at(goal, "value"));
+      }
+    if (!mission.goal) mission.goal = num(at(known, "progressToComplete"));
+    mission.complete = flag(at(mine, "Complete")) || (mission.goal > 0 && mission.done >= mission.goal);
+    out.missions.push_back(mission);
+  }
+  out.refill = isoMs(str(at(reply, "MissionMetadata"), "WeeklyRefillTime"));
+  return out;
+}
+
 Shop fetchShop(const Session& session) {
   const std::string base = host(session) + "/store/v3/storefront/" + session.puuid;
   auto response = win::http("POST", base, headers(session), "{}");
@@ -421,6 +517,13 @@ Shop fetchShop(const Session& session) {
 
   try {
     applyPenalties(shop, get(session, "/restrictions/v3/penalties", "Penalties"), nowMs());
+  } catch (const std::exception&) {
+  }
+
+  try {
+    shop.progress =
+        parseProgress(get(session, "/contracts/v1/contracts/" + session.puuid, "Battle pass"),
+                      optionalContent("missions"), optionalContent("contracts"), optionalContent("seasons"), nowMs());
   } catch (const std::exception&) {
   }
 

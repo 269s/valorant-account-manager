@@ -1,20 +1,24 @@
 #pragma once
 #include "actions.hpp"
 #include "fx.hpp"
+#include "spin.hpp"
 
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace view {
-enum class Page { Main, Night, Bundle, Stores };
-enum class Modal { None, Add, Rename, Filter, Confirm, Waiting, Help, Quit, Wish, Theme, Settings };
+enum class Page { Main, Night, Bundle, Stores, Home, Themes, Settings, Wishlist };
+enum class Modal { None, Add, Rename, Filter, Confirm, Waiting, Help, Quit, Webhook };
 inline const char* SORTS[] = {"recent", "name", "level", "rank"};
 
 inline int sideWidth(int width) { return std::clamp(width / 3, 24, 34); }  // the account list
 
 struct State {
+  bool webhook = false;   // Discord alerts are set up
   bool streamer = false;  // streamer mode: Riot IDs are covered on screen and in the window title
   std::vector<actions::Account> accounts;
   std::map<std::string, riot::Locker> lockers;
@@ -26,22 +30,42 @@ struct State {
   int tab = 0, bundle = 0, scroll = 0, sort = 0, motion = 2, frame = 0;
   double age = 10, toastAge = 10, modalAge = 10;
   double clock = 0;      // seconds, drives the idle animations
+  double picked = 0;     // `clock` when a row was last picked; restarts the intro preview
   std::string previous;  // the account selected before this one, for the sliding highlight
   int previousTab = 0;
   long long now = 0;
-  std::vector<std::string> themes;    // labels, for the theme menu
+  std::vector<fx::Theme> themes;      // for the themes page
   int theme = 0;                      // the one in use
-  int cursor = 0;                     // highlighted row of the theme or settings menu
+  int cursor = 0;                     // highlighted row of the themes, settings or wishlist page
   std::vector<std::string> wishlist;  // parts of skin names to highlight
+  // The skins that can be previewed, the pictures fetched so far (null: could not be), and the colour shown.
+  std::shared_ptr<const std::vector<riot::Showpiece>> skins;
+  std::map<std::string, std::shared_ptr<const fx::Picture>> art;
+  int chroma = 0;
+  bool artPixels = false, artStill = false, artBig = false;  // style, spin paused, preview filling the page
 
   std::vector<const actions::Account*> visible() const;  // filtered and sorted, signed-in first
   const actions::Account* current() const;
 };
 
+// The skins whose name has every word of `text`.
+std::vector<const riot::Showpiece*> findSkins(const State& state, const std::string& text);
+// What Enter on the wishlist page adds or removes, and the skin shown beside it (may be null).
+std::string wishChoice(const State& state);
+const riot::Showpiece* wishPick(const State& state);
+std::string wishRender(const State& state);                          // address of the picture to show, or ""
+std::string renderFor(const State& state, const std::string& skin);  // the same for a skin by its name
+std::vector<std::string> wantedArt(const State& state);              // every picture the open page shows
+int railWidth(int width);  // the sidebar of page buttons, 0 when the screen is too narrow for it
 // True when the name contains any wishlist entry, ignoring case.
 bool wished(const std::vector<std::string>& wishlist, const std::string& name);
 // Adds the entry, or removes it when it is already listed. Returns true when added.
 bool toggleWish(std::vector<std::string>& wishlist, const std::string& entry);
+// Wishlisted skins on offer to this account that are not in `seen` yet, one line each; adds them to `seen`.
+// Only live stores count: a saved copy may no longer be on sale.
+std::vector<std::string> wishHits(const actions::Account& account, const std::vector<std::string>& wishlist,
+                                  long long now, std::set<std::string>& seen);
+bool isWebhook(const std::string& url);  // a Discord channel webhook address
 // A clickable rectangle: it either presses `key` ("enter", "esc", "tab", "list" or one character)
 // or selects `account`.
 struct Zone {

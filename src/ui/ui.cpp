@@ -1,3 +1,4 @@
+#include "crypto.hpp"
 #include "ui.hpp"
 #include "view.hpp"
 #include "brand.hpp"
@@ -108,8 +109,7 @@ class App {
         core(store) {
     if (demo) state = view::demo();
     loadSettings();
-    state.themes.clear();
-    for (const auto& t : themes) state.themes.push_back(t.label);
+    state.themes = themes;
     state.theme = themeIndex;
     store.beforeWrite = actions::refuseBesideOriginal;
     core.progress = [this](const std::string& text) { post([this, text] { state.status = text; }); };
@@ -117,9 +117,136 @@ class App {
     core.loaded = [this](const actions::Account& account) { post([this, account] { put(account); }); };
   }
 
+  // The Home page shows no account list, so the keys that act on a selected account stay quiet there.
+  bool homeKey(const ftxui::Event& event) {
+    if (event == ftxui::Event::Return || event == ftxui::Event::Escape) return show(Page::Main), true;
+    if (event == ftxui::Event::ArrowUp || event == ftxui::Event::ArrowDown) return true;
+    if (!event.is_character()) return false;
+    char c = event.character()[0];
+    if (c >= 'A' && c <= 'Z') c += 32;
+    return std::string("tvqh?inwlmb").find(c) == std::string::npos;
+  }
+
+  // A sidebar button.
+  void open(const std::string& where) {
+    if (where == "home")
+      show(Page::Home);
+    else if (where == "accounts")
+      show(Page::Main);
+    else if (where == "stores")
+      show(Page::Stores);
+    else if (where == "night")
+      show(Page::Night);
+    else if (where == "bundles")
+      state.bundle = 0, show(Page::Bundle);
+    else if (where == "wishlist")
+      show(Page::Wishlist);
+    else if (where == "themes")
+      show(Page::Themes);
+    else
+      show(Page::Settings);
+  }
+
+  // The themes, settings and wishlist pages take the arrows, Enter and Esc for themselves.
+  bool pageKey(const ftxui::Event& event) {
+    const bool enter = event == ftxui::Event::Return, escape = event == ftxui::Event::Escape;
+    const bool up = event == ftxui::Event::ArrowUp, down = event == ftxui::Event::ArrowDown;
+    if (state.page == Page::Wishlist) return wishKey(event);
+    if (state.page != Page::Themes && state.page != Page::Settings) return false;
+    const int count = state.page == Page::Themes ? (int)themes.size() : 9;
+    if (escape)
+      show(Page::Main);
+    else if (up || down)
+      state.cursor = (state.cursor + (up ? count - 1 : 1)) % count, restartPreview();
+    else if (state.page == Page::Themes && enter)
+      applyTheme(state.cursor);
+    else if (state.page == Page::Settings && event == ftxui::Event::ArrowLeft)
+      adjust(-1);
+    else if (state.page == Page::Settings && event == ftxui::Event::ArrowRight)
+      adjust(1);
+    else if (state.page == Page::Settings && enter)
+      activate();
+    else
+      return homeKey(event);  // the account keys stay quiet here too
+    return true;
+  }
+
+  // Letters go into the box, so only the sidebar and Esc leave this page.
+  bool wishKey(const ftxui::Event& event) {
+    const int count = (int)state.wishlist.size();
+    if (event == ftxui::Event::Escape) {
+      if (state.artBig)
+        state.artBig = false;
+      else
+        show(Page::Main);
+    } else if (event == ftxui::Event::Tab)
+      state.artPixels = !state.artPixels;
+    else if (state.artBig && event == ftxui::Event::Character(" "))
+      state.artStill = !state.artStill;
+    else if (event == ftxui::Event::ArrowUp || event == ftxui::Event::ArrowDown) {
+      const int rows = state.input.empty() ? count : 1 + (int)view::findSkins(state, state.input).size();
+      state.cursor = std::clamp(state.cursor + (event == ftxui::Event::ArrowUp ? -1 : 1), 0, std::max(0, rows - 1));
+      state.chroma = 0;
+    } else if (event == ftxui::Event::ArrowLeft || event == ftxui::Event::ArrowRight) {
+      if (const auto* pick = view::wishPick(state)) {
+        const int colours = (int)pick->chromas.size();
+        state.chroma = (state.chroma + (event == ftxui::Event::ArrowLeft ? colours - 1 : 1)) % colours;
+      }
+    } else if (event == ftxui::Event::Delete) {
+      if (state.input.empty()) removeWish(state.cursor);
+    } else if (event == ftxui::Event::Return) {
+      if (state.input.empty()) {
+        state.artBig = !state.artBig;
+        return true;
+      }
+      const std::string choice = view::wishChoice(state);
+      toast((view::toggleWish(state.wishlist, choice) ? "Wishlisted " : "Removed ") + choice);
+      state.input.clear();
+      state.cursor = 0, state.chroma = 0;
+      saveSettings();
+      checkWishes();
+    } else if (event == ftxui::Event::Backspace || event.is_character())
+      type(event, 64), state.cursor = 0, state.chroma = 0, state.artBig = false;
+    else
+      return false;
+    return true;
+  }
+
+  void removeWish(int n) {
+    if (n < 0 || n >= (int)state.wishlist.size()) return;
+    toast("Removed " + state.wishlist[n]);
+    state.wishlist.erase(state.wishlist.begin() + n);
+    state.cursor = std::max(0, std::min(n, (int)state.wishlist.size() - 1));
+    saveSettings();
+  }
+
+  // altr owns the mouse, so the console's own right-click paste never happens: it reads the clipboard itself.
+  void paste() {
+    const bool box = state.modal == Modal::Add || state.modal == Modal::Rename || state.modal == Modal::Filter ||
+                     state.modal == Modal::Webhook || (state.modal == Modal::None && state.page == Page::Wishlist);
+    if (booting || !box) return;
+    std::wstring text = win::wide(win::clipboard());
+    std::erase_if(text, [](wchar_t c) { return c < 32; });
+    if (text.empty()) return toast("There is no text on the clipboard.", true);
+    const size_t most = state.modal == Modal::Webhook ? 300 : 64, used = fx::widen(state.input).size();
+    text.resize(std::min(text.size(), most - std::min(most, used)));
+    state.input += win::narrow(text);
+    if (state.modal == Modal::Filter) state.filter = state.input;
+  }
+
+  void type(const ftxui::Event& event, size_t most) {
+    if (event == ftxui::Event::Backspace) {
+      while (!state.input.empty() && (state.input.back() & 0xC0) == 0x80) state.input.pop_back();
+      if (!state.input.empty()) state.input.pop_back();
+    } else if (event.is_character() && fx::widen(state.input).size() < most &&
+               (unsigned char)event.character()[0] >= 32) {
+      state.input += event.character();
+    }
+  }
   void run() {
     const auto previousSize = win::resizeConsole(125, 30);  // the size the layout is designed around
     startup = std::make_unique<fx::Startup>(theme());
+    state.page = Page::Home;
     began = Clock::now();
     interval = 1000 / fx::FPS;
     if (!demo)
@@ -131,6 +258,7 @@ class App {
         [this] { return std::make_shared<CanvasNode>([this](fx::Canvas& c, int w, int h) { paint(c, w, h); }); });
     component = ftxui::CatchEvent(component, [this](ftxui::Event event) {
       if (event == ftxui::Event::Custom) {
+        ticking = false;
         tick();
         return true;
       }
@@ -146,7 +274,7 @@ class App {
     std::thread clock([&] {
       while (running) {
         std::this_thread::sleep_for(std::chrono::milliseconds(interval.load()));
-        screen.PostEvent(ftxui::Event::Custom);
+        if (!ticking.exchange(true)) screen.PostEvent(ftxui::Event::Custom);
       }
     });
     screen.TrackMouse(true);
@@ -158,6 +286,8 @@ class App {
     win::setTitle(win::narrow(before));
     running = false;
     clock.join();
+    win::tinyView(0);
+    win::clearNotification();
     saveSettings();
   }
 
@@ -182,6 +312,7 @@ class App {
   long long lastDay = riot::nowMs() / 86400000;
   std::string pendingQuestion;
   std::function<void()> confirmed;
+  Worker artist;  // skin pictures
   Worker worker;  // last member: it is joined before anything it uses is destroyed
 
   const fx::Theme& theme() const { return themes[themeIndex]; }
@@ -199,6 +330,13 @@ class App {
     if (v.contains("motion") && v["motion"].is_number_integer())
       state.motion = std::clamp(v["motion"].get<int>(), 0, 2);
     if (v.contains("sort") && v["sort"].is_number_integer()) state.sort = std::clamp(v["sort"].get<int>(), 0, 3);
+    try {
+      if (const std::string saved = store::str(v, "webhook"); !saved.empty())
+        webhook = crypto::forUser(crypto::b64decode(saved), false);
+    } catch (const std::exception&) {
+    }
+    if (!view::isWebhook(webhook)) webhook.clear();
+    state.webhook = !webhook.empty();
     if (v.contains("streamer") && v["streamer"].is_boolean()) state.streamer = v["streamer"].get<bool>();
     if (v.contains("wishlist") && v["wishlist"].is_array())
       for (const auto& entry : v["wishlist"])
@@ -207,7 +345,9 @@ class App {
   void saveSettings() {
     if (demo) return;
     try {
-      win::writeAtomic(settingsFile(), nlohmann::json{{"theme", theme().name},
+      const std::string locked = webhook.empty() ? "" : crypto::b64encode(crypto::forUser(webhook, true));
+      win::writeAtomic(settingsFile(), nlohmann::json{{"webhook", locked},
+                                                      {"theme", theme().name},
                                                       {"game", state.game},
                                                       {"motion", state.motion},
                                                       {"sort", state.sort},
@@ -262,6 +402,7 @@ class App {
       state.accounts = dashboard.accounts;
       state.live = dashboard.live;
       if (const auto* a = state.current()) state.selected = a->label;
+      checkWishes();
     });
   }
 
@@ -315,10 +456,60 @@ class App {
         (play ? "Starting the game for " : "Switching to ") + label);
   }
 
+  std::string webhook;            // Discord, optional
+  std::set<std::string> alerted;  // offers already announced
+  bool alertsLoaded = false;
+
+  std::filesystem::path alertsFile() const { return win::env(L"LOCALAPPDATA") / BRAND_ID / "alerts.json"; }
+  void checkWishes() {
+    if (demo || state.wishlist.empty()) return;
+    if (!alertsLoaded) {
+      alertsLoaded = true;
+      const auto text = win::tryRead(alertsFile());
+      const auto saved = text ? nlohmann::json::parse(*text, nullptr, false) : nlohmann::json();
+      const long long oldest = riot::nowMs() / 86400000 - 45;
+      if (saved.is_array())
+        for (const auto& key : saved)
+          if (key.is_string() && std::atoll(key.get<std::string>().c_str()) >= oldest) alerted.insert(key);
+    }
+    std::vector<std::string> hits;
+    for (const auto& account : state.accounts)
+      for (auto& line : view::wishHits(account, state.wishlist, riot::nowMs(), alerted)) hits.push_back(line);
+    if (hits.empty()) return;
+    try {
+      win::writeAtomic(alertsFile(), nlohmann::json(alerted).dump());
+    } catch (const std::exception&) {
+    }
+    std::string body;
+    for (const auto& line : hits) body += (body.empty() ? "" : "\n") + line;
+    win::notify("Wishlist skin in store", view::mask(state, body));
+    toast("Wishlist: " + hits.front() + (hits.size() > 1 ? " and " + std::to_string(hits.size() - 1) + " more" : ""));
+    sendDiscord("Wishlist skin in store\n" + body);
+  }
+  // Riot IDs never leave the PC, whether or not streamer mode is on.
+  void sendDiscord(const std::string& message) {
+    if (webhook.empty() || demo) return;
+    view::State hidden;
+    hidden.streamer = true, hidden.accounts = state.accounts;
+    const std::string body = nlohmann::json{{"content", view::mask(hidden, message).substr(0, 1900)},
+                                            {"allowed_mentions", {{"parse", nlohmann::json::array()}}}}
+                                 .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    worker.add([this, url = webhook, body] {
+      std::string problem;
+      try {
+        const auto reply = win::http("POST", url, {"Content-Type: application/json"}, body);
+        if (reply.status >= 300) problem = "Discord refused the alert (" + std::to_string(reply.status) + ").";
+      } catch (const std::exception&) {
+        problem = "Could not reach Discord.";
+      }
+      if (!problem.empty()) post([this, problem] { toast(problem, true); });
+    });
+  }
+
   std::string detailAsked;
   void wantDetails() {
     const auto* a = state.current();
-    if (demo || !a || !a->ready || jobs || seconds(selectedAt) < 0.45) return;
+    if ((state.tab != 1 && state.tab != 2) || demo || !a || !a->ready || jobs || seconds(selectedAt) < 0.45) return;
     const std::string label = a->label, queue = state.queue;
     const bool stats = state.tab == 2;
     const bool have = stats ? state.stats.count(label) > 0 : state.lockers.count(label) > 0;
@@ -345,6 +536,42 @@ class App {
         "");
   }
 
+  // Gets the skin list when a page with pictures first opens, then the pictures one at a time.
+  void fetchArt() {
+    if (state.page != Page::Wishlist && state.page != Page::Stores) return;
+    if (!state.skins) {
+      if (skinsAsked) return;
+      skinsAsked = true;  // show() asks again after a failure
+      artist.add([this] {
+        try {
+          auto list = std::make_shared<const std::vector<riot::Showpiece>>(riot::showroom());
+          post([this, list] { state.skins = list; });
+        } catch (const std::exception&) {
+          post([this] { toast("Could not get the skin pictures.", true); });
+        }
+      });
+      return;
+    }
+    for (const auto& url : view::wantedArt(state)) {
+      if (state.art.count(url)) continue;
+      if (url == artAsked) return;  // still on its way
+      artAsked = url;
+      artist.add([this, url] {
+        std::shared_ptr<const fx::Picture> drawn;
+        try {
+          const auto pixels = win::decodeImage(riot::pictureBytes(url));
+          if (pixels.w) drawn = std::make_shared<const fx::Picture>(fx::picture(pixels.w, pixels.h, pixels.rgba));
+        } catch (const std::exception&) {
+        }
+        post([this, url, drawn] { state.art[url] = drawn; });
+      });
+      return;
+    }
+  }
+  bool skinsAsked = false;
+  std::atomic<bool> ticking = false;  // one tick at a time: a slow frame must not queue them up
+  std::string artAsked;
+
   // Notices what changed since the last frame and restarts the matching animation.
   void animate() {
     const auto* a = state.current();
@@ -362,7 +589,10 @@ class App {
     state.modalAge = still ? 10 : seconds(modalAt);
     state.toastAge = still ? 10 : seconds(toastAt);
     state.clock = still ? 0 : seconds(epoch);
-    const bool moving = std::min({state.age, state.modalAge, state.toastAge}) < 1.2 || sweeping();
+    fetchArt();
+    const bool playing = (state.page == Page::Themes || state.page == Page::Wishlist || state.page == Page::Stores) &&
+                         !still;  // the intro preview runs at full rate
+    const bool moving = std::min({state.age, state.modalAge, state.toastAge}) < 1.2 || sweeping() || playing;
     interval = moving ? 1000 / 30 : state.motion == 2 ? 1000 / 12 : state.motion == 1 ? 500 : 1000;
   }
 
@@ -389,15 +619,15 @@ class App {
                             std::to_string(a && a->ready) + std::to_string(state.lockers.count(label)) +
                             std::to_string(state.stats.count(label));
     const bool isPopUp = state.modal != Modal::None;
-    const int bottom = canvas.h - 4, side = view::sideWidth(canvas.w);
+    const int bottom = canvas.h - 4, rail = view::railWidth(canvas.w), side = view::sideWidth(canvas.w - rail);
     fx::Rect part;
     double time = 0;
     if (themeIndex != shownTheme)
       part = {}, time = 0.7;
     else if (state.page != shownPage)
-      part = {0, 2, canvas.w, bottom - 2}, time = 0.5;
+      part = {rail, 2, canvas.w - rail, bottom - 2}, time = 0.5;
     else if (who != shownWho)
-      part = {state.page == Page::Main ? side : 0, 2, canvas.w, bottom - 2}, time = 0.4;
+      part = {rail + (state.page == Page::Main ? side : 0), 2, canvas.w - rail, bottom - 2}, time = 0.4;
     else if (shownPopUp && !isPopUp)
       part = popUp, time = 0.3;
     shownTheme = themeIndex, shownPage = state.page, shownWho = who, shownPopUp = isPopUp;
@@ -462,6 +692,9 @@ class App {
   void tick() {
     // Here because the terminal library sets its own input mode as its loop starts.
     if (!selectionOff) win::disableSelection(), selectionOff = true;
+    // The gun's big view wants far more characters; every way out of it puts the font back.
+    const bool big = !booting && state.modal == Modal::None && state.page == Page::Wishlist && state.artBig;
+    win::tinyView(!big ? 0 : state.artPixels ? 5 : 7);
     if (booting) {
       const double t = seconds(began);
       if (state.motion == 0) return finishBoot();
@@ -519,7 +752,13 @@ class App {
     selectedAt = Clock::now();
   }
 
-  void show(Page page) { state.page = page, state.scroll = 0; }
+  void show(Page page) {
+    state.page = page, state.scroll = 0, state.input.clear(), state.chroma = 0;
+    if (!state.skins) skinsAsked = false;
+    state.artBig = false;
+    state.cursor = page == Page::Themes ? themeIndex : 0;
+    restartPreview();
+  }
 
   // Clicks and the wheel go through the same paths as the keys.
   void mouse(const ftxui::Mouse& m) {
@@ -528,13 +767,14 @@ class App {
       if (click) skipIntro();
       return;
     }
+    if (m.button == ftxui::Mouse::Right && m.motion == ftxui::Mouse::Pressed) return paste();
     const view::Zone* found = view::hit(zones, m.x, m.y);
     if (found && found->key == "box") found = nullptr;
     if (m.button == ftxui::Mouse::WheelUp || m.button == ftxui::Mouse::WheelDown) {
       const int step = m.button == ftxui::Mouse::WheelUp ? -1 : 1;
-      if (state.modal == Modal::Theme || state.modal == Modal::Settings)
-        return modalKey(step < 0 ? ftxui::Event::ArrowUp : ftxui::Event::ArrowDown);
       if (state.modal != Modal::None) return;
+      if (state.page == Page::Themes || state.page == Page::Settings || state.page == Page::Wishlist)
+        return key(step < 0 ? ftxui::Event::ArrowUp : ftxui::Event::ArrowDown);
       if (state.page == Page::Stores || (found && (found->key == "list" || !found->account.empty())))
         move(step);
       else
@@ -550,95 +790,146 @@ class App {
       return move(0);
     }
     const std::string name = found->key;  // the zones are redrawn while the key is handled
+    if (name.starts_with("nav:")) {
+      if (state.modal == Modal::None) open(name.substr(4));
+      return;
+    }
     if (name.starts_with("#")) return choose(std::stoi(name.substr(1)));
+    if (name.size() > 1 && name[0] == '-') return removeWish(std::stoi(name.substr(1)));
+    if (name == "paste") return paste();
+    if (name == "ascii" || name == "pixels") {
+      state.artPixels = name == "pixels";
+      return;
+    }
+    if (name == "spin" || name == "big") {
+      (name == "spin" ? state.artStill : state.artBig) ^= true;
+      return;
+    }
+    if (state.page == Page::Wishlist && name.size() > 1 && name[0] == 'c') {
+      state.chroma = std::stoi(name.substr(1));
+      return;
+    }
+    if (state.page == Page::Settings &&
+        (name == "<" || name == ">" || name == "test" || name == "off" || name[0] == '='))
+      return settingsButton(name);
     key(name == "enter" ? ftxui::Event::Return
+        : name == "del" ? ftxui::Event::Delete
         : name == "esc" ? ftxui::Event::Escape
         : name == "tab" ? ftxui::Event::Tab
                         : ftxui::Event::Character(name));
   }
 
-  int revertTheme = 0;
-  bool fromSettings = false;  // the theme menu returns there when it was opened from it
-
   void useTheme(int index) { themeIndex = state.theme = (index + (int)themes.size()) % (int)themes.size(); }
-  void openThemes(bool fromMenu) {
-    fromSettings = fromMenu, revertTheme = state.cursor = themeIndex, state.modal = Modal::Theme;
-  }
-  void closeThemes(bool keep) {
-    if (keep) {
-      startup = std::make_unique<fx::Startup>(theme());
-      saveSettings();
-      toast("Theme: " + theme().label);
-    } else {
-      useTheme(revertTheme);
-    }
-    state.modal = fromSettings ? Modal::Settings : Modal::None;
-    state.cursor = 0;
+  void applyTheme(int index) {
+    useTheme(index);
+    state.cursor = themeIndex;
+    startup = std::make_unique<fx::Startup>(theme());
+    saveSettings();
+    toast("Theme: " + theme().label);
   }
   void replayIntro() {
     booting = true, ending = -1, began = Clock::now(), interval = 1000 / fx::FPS;
     loadedOnce = true, state.modal = Modal::None;
   }
   // Changes the highlighted settings row by one step.
+  // Left, Right and the arrows beside a value step through its choices.
   void adjust(int step) {
     switch (state.cursor) {
-      case 7:
-        return toggleStreamer();
       case 0:
-        return openThemes(true);
-      case 1:
-        state.motion = (state.motion + 3 + step) % 3;
-        break;
-      case 2:
-        state.game = state.game == "lol" ? "valorant" : "lol";
-        break;
-      case 3:
-        state.sort = (state.sort + 4 + step) % 4;
-        break;
-      case 4:
-        cycleQueue();
-        break;
-      case 5:
-        state.input.clear(), state.modal = Modal::Wish;
+        useTheme(themeIndex + step);
+        startup = std::make_unique<fx::Startup>(theme());
+        restartPreview();
+        saveSettings();
         return;
+      case 1:
+        return setChoice((state.motion + 3 + step) % 3);
+      case 3:
+        return setChoice(state.game == "lol" ? 0 : 1);
+      case 4:
+        return setChoice((state.sort + 4 + step) % 4);
+      case 5: {
+        std::string next = state.queue;
+        for (int n = step < 0 ? 3 : 1; n > 0; --n) next = view::nextQueue(next);
+        return setQueue(next);
+      }
       case 6:
-        return replayIntro();
+        return toggleStreamer();
+    }
+  }
+
+  void setChoice(int n) {
+    if (state.cursor == 1)
+      state.motion = std::clamp(n, 0, 2);
+    else if (state.cursor == 3)
+      state.game = n == 1 ? "lol" : "valorant";
+    else if (state.cursor == 4)
+      state.sort = std::clamp(n, 0, 3);
+    else if (state.cursor == 5) {
+      static const char* queues[] = {"competitive", "unrated", "swiftplay", "all"};
+      return setQueue(queues[std::clamp(n, 0, 3)]);
     }
     saveSettings();
+  }
+
+  // Enter, or a second click on a row.
+  void activate() {
+    switch (state.cursor) {
+      case 0:
+        return show(Page::Themes);
+      case 2:
+        return replayIntro();
+      case 7:
+        return show(Page::Wishlist);
+      case 8:
+        state.input.clear(), state.modal = Modal::Webhook;
+        return;
+      default:
+        adjust(1);
+    }
+  }
+
+  void settingsButton(const std::string& name) {
+    if (name == "<") return adjust(-1);
+    if (name == ">") return adjust(1);
+    if (name[0] == '=') return setChoice(std::stoi(name.substr(1)));
+    if (name == "test") {
+      toast(demo ? "Demo mode: nothing is sent." : "Test message sent to Discord");
+      return sendDiscord("altr alerts are on.");
+    }
+    webhook.clear(), state.webhook = false;
+    saveSettings();
+    toast("Discord alerts off");
   }
   void toggleStreamer() {
     state.streamer = !state.streamer;
     saveSettings();
     toast(state.streamer ? "Streamer mode on: Riot IDs are hidden" : "Streamer mode off");
   }
-  void cycleQueue() {
-    state.queue = view::nextQueue(state.queue);
+  void cycleQueue() { setQueue(view::nextQueue(state.queue)); }
+  void setQueue(const std::string& queue) {
+    state.queue = queue;
     state.stats.clear(), detailAsked.clear();
+    saveSettings();
   }
-  // A click on a menu row.
+  void restartPreview() { state.picked = seconds(epoch); }
+
+  // A click on a list row.
   void choose(int row) {
-    if (state.modal == Modal::Theme) {
-      if (row == state.cursor) return closeThemes(true);  // a second click keeps it
-      state.cursor = row;
-      useTheme(row);
-    } else if (state.modal == Modal::Settings) {
-      state.cursor = row;
-      adjust(1);
-    }
+    const bool again = row == state.cursor;
+    state.cursor = row, state.chroma = 0;
+    restartPreview();
+    if (state.page == Page::Themes && again)
+      applyTheme(row);  // a second click keeps it
+    else if (state.page == Page::Settings && again)
+      activate();
   }
 
   void modalKey(const ftxui::Event& event) {
     const bool enter = event == ftxui::Event::Return, escape = event == ftxui::Event::Escape;
     const bool typing = state.modal == Modal::Add || state.modal == Modal::Rename || state.modal == Modal::Filter ||
-                        state.modal == Modal::Wish;
+                        state.modal == Modal::Webhook;
     if (typing) {
-      if (event == ftxui::Event::Backspace) {
-        while (!state.input.empty() && (state.input.back() & 0xC0) == 0x80) state.input.pop_back();
-        if (!state.input.empty()) state.input.pop_back();
-      } else if (event.is_character() && fx::widen(state.input).size() < 64 &&
-                 (unsigned char)event.character()[0] >= 32) {
-        state.input += event.character();
-      }
+      type(event, state.modal == Modal::Webhook ? 300u : 64u);
       if (state.modal == Modal::Filter) state.filter = escape ? "" : state.input;
     }
     const std::string label = state.input;
@@ -681,32 +972,18 @@ class App {
           worker.add([this] { core.cancelWait(); });
         }
         break;
-      case Modal::Wish:
-        if (enter && !label.empty()) {
-          toast((view::toggleWish(state.wishlist, label) ? "Wishlisted " : "Removed ") + label);
+      case Modal::Webhook:
+        if (enter && !label.empty() && !view::isWebhook(label)) {
+          toast("That is not a Discord webhook address.", true);
           state.input.clear();
+        } else if (enter) {
+          webhook = label, state.webhook = !webhook.empty(), state.input.clear(), state.modal = Modal::None;
           saveSettings();
-        } else if (escape || enter) {
-          state.modal = Modal::None;
+          toast(webhook.empty() ? "Discord alerts off" : "Discord alerts on: a test message was sent");
+          sendDiscord("altr alerts are on.");
+        } else if (escape) {
+          state.input.clear(), state.modal = Modal::None;
         }
-        break;
-      case Modal::Theme:
-        if (event == ftxui::Event::ArrowUp || event == ftxui::Event::ArrowDown) {
-          useTheme(state.cursor + (event == ftxui::Event::ArrowUp ? -1 : 1));
-          state.cursor = themeIndex;
-        } else if (enter || escape) {
-          closeThemes(enter);
-        }
-        break;
-      case Modal::Settings:
-        if (event == ftxui::Event::ArrowUp || event == ftxui::Event::ArrowDown)
-          state.cursor = (state.cursor + (event == ftxui::Event::ArrowUp ? 7 : 1)) % 8;
-        else if (event == ftxui::Event::ArrowLeft)
-          adjust(-1);
-        else if (event == ftxui::Event::ArrowRight || enter)
-          adjust(1);
-        else if (escape)
-          state.modal = Modal::None;
         break;
       case Modal::Quit:
         if (enter)
@@ -724,7 +1001,10 @@ class App {
       if (view::isKeypress(event.input())) skipIntro();
       return;
     }
+    if (event.input() == "\x16") return paste();  // Ctrl+V, where the console passes it on
     if (state.modal != Modal::None) return modalKey(event);
+    if (state.page == Page::Home && homeKey(event)) return;
+    if (pageKey(event)) return;
     const auto* account = state.current();
     const std::string label = account ? account->label : "";
     if (account) state.selected = label;
@@ -766,6 +1046,7 @@ class App {
       case '1':
       case '2':
       case '3':
+      case '4':
         state.tab = c - '1', state.scroll = 0;
         detailAsked.clear();
         break;
@@ -813,6 +1094,7 @@ class App {
                 const auto fresh = core.refresh(label);
                 post([this, fresh, woke] {
                   put(fresh);
+                  checkWishes();
                   if (woke) state.live = true;
                   if (fresh.fetchedAt && !fresh.active)
                     toast("Only the signed-in account renews on refresh. Press S to switch to this one.", true);
@@ -836,7 +1118,7 @@ class App {
         show(state.page == Page::Stores ? Page::Main : Page::Stores);
         break;
       case 'w':
-        state.input.clear(), state.modal = Modal::Wish;
+        show(Page::Wishlist);
         break;
       case '/':
         state.input = state.filter, state.modal = Modal::Filter;
@@ -875,10 +1157,13 @@ class App {
         cycleQueue();
         break;
       case 'v':
-        openThemes(false);
+        show(Page::Themes);
         break;
       case 't':
-        state.cursor = 0, state.modal = Modal::Settings;
+        show(Page::Settings);
+        break;
+      case 'n':
+        show(Page::Home);
         break;
       case 'h':
         toggleStreamer();

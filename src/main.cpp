@@ -114,7 +114,9 @@ int main(int argc, char** argv) {
     if (!demo) {
       CreateMutexW(nullptr, FALSE, L"Local\\" BRAND_ID);
       if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        puts(BRAND_NAME " is already running.");
+        // Double-clicked, the console would close before the line could be read.
+        MessageBoxW(nullptr, L"It is already open in another window. Close that one first (press Q).",
+                    win::wide(BRAND_NAME).c_str(), MB_ICONINFORMATION);
         return 1;
       }
     }

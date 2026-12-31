@@ -13,10 +13,10 @@ find_package(ftxui CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(tomlplusplus CONFIG REQUIRED)
 
-add_library(core STATIC src/platform/win.cpp src/platform/crypto.cpp src/core/store.cpp src/core/riot.cpp src/core/actions.cpp src/gfx/fx.cpp src/gfx/logo.cpp src/gfx/scenes.cpp src/ui/view.cpp)
+add_library(core STATIC src/platform/win.cpp src/platform/crypto.cpp src/core/store.cpp src/core/riot.cpp src/core/actions.cpp src/gfx/fx.cpp src/gfx/logo.cpp src/gfx/spin.cpp src/gfx/scenes.cpp src/ui/view.cpp)
 target_include_directories(core PUBLIC src src/core src/platform src/gfx src/ui)
 target_link_libraries(core PUBLIC nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus
-  winhttp bcrypt crypt32 advapi32 shell32 gdi32 user32 ole32 uuid)
+  windowscodecs winhttp bcrypt crypt32 advapi32 shell32 gdi32 user32 ole32 uuid)
 
 add_executable(altr src/main.cpp src/ui/ui.cpp themes/themes.rc)
 target_link_libraries(altr PRIVATE core ftxui::screen ftxui::dom ftxui::component)

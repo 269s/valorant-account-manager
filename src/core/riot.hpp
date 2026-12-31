@@ -27,6 +27,19 @@ Session sessionTokens(const fs::path& riotRoot);
 std::string resolveShard(const Session& session);
 long long nowMs();
 
+// Every gun skin that has a picture, with its colour variants, from valorant-api.com.
+struct Chroma {
+  std::string name, render;  // "Default" or "Variant 1 Red", and the address of its side view
+};
+struct Showpiece {
+  std::string name;
+  std::vector<Chroma> chromas;
+};
+std::vector<Showpiece> parseShowroom(const json& weapons);
+std::vector<Showpiece> showroom();
+// The bytes of a picture from media.valorant-api.com, kept on disk once fetched. Throws for any other address.
+std::string pictureBytes(const std::string& url);
+
 struct Item {
   std::string id, type, name = "Unknown skin", tier, color;  // color is "#rrggbb" or ""
   int price = -1, original = -1, discount = -1;
@@ -44,6 +57,17 @@ struct Penalty {
   int games = 0;
   bool warning = false;  // shown, but does not mark the account
 };
+struct Mission {
+  std::string title;
+  int done = 0, goal = 0, xp = 0;
+  bool complete = false;
+};
+struct Progress {
+  bool known = false;                                // Riot answered
+  int level = -1, levels = 0, xp = 0, xpNeeded = 0;  // this act's battle pass; level -1: not found
+  std::vector<Mission> missions;
+  long long refill = 0;  // when the weeklies are next handed out, 0 if not told
+};
 struct Shop {
   std::vector<Item> daily, night;
   std::vector<Bundle> bundles;
@@ -51,18 +75,24 @@ struct Shop {
   int level = -1, rr = -1, placements = 0;
   std::string rank;
   std::vector<Penalty> penalties;  // worst first
+  Progress progress;
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Item, id, type, name, tier, color, price, original, discount, included)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Penalty, kind, ends, games, warning)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Mission, title, done, goal, xp, complete)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Progress, known, level, levels, xp, xpNeeded, missions, refill)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Bundle, id, name, items, price, base, discount, endsAt)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Shop, daily, night, bundles, nightEndsAt, level, rr, placements, rank,
-                                                penalties)
+                                                penalties, progress)
 Shop parseStorefront(const json& storefront, long long now);  // ids and prices only
 void applyRank(Shop& shop, const json& mmr);
 // Every restriction and warning still in force at `now`.
 void applyPenalties(Shop& shop, const json& restrictions, long long now);
 long long isoMs(const std::string& utc);  // "2026-01-31T18:00:00Z" as ms since 1970, 0 if unreadable
-Shop fetchShop(const Session& session);   // with names and profile
+// The battle pass and missions from a contracts reply, named from valorant-api.com content.
+Progress parseProgress(const json& reply, const json& missions, const json& contracts, const json& seasons,
+                       long long now);
+Shop fetchShop(const Session& session);  // with names and profile
 
 struct Gun {
   std::string weapon, skin, color;
